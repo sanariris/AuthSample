@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew :shared:compileKotlinAndroid --no-daemon)",
+      "Bash(./gradlew :shared:compileDebugKotlinAndroid --no-daemon)",
+      "Bash(./gradlew :shared:compileKotlinIosSimulatorArm64 --no-daemon)",
+      "Bash(./gradlew :composeApp:compileDebugKotlinAndroid --no-daemon)",
+      "Bash(./gradlew :shared:compileDebugKotlinAndroid :composeApp:compileDebugKotlinAndroid --no-daemon)"
+    ]
+  }
+}
