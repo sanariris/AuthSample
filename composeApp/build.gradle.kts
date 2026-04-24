@@ -20,6 +20,7 @@ kotlin {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.browser)
+            implementation("net.openid:appauth:0.11.1")
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
@@ -48,6 +49,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.sanariris.oidcauthsample"
     }
     packaging {
         resources {

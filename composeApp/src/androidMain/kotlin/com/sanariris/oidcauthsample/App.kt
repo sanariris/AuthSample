@@ -1,5 +1,7 @@
 package com.sanariris.oidcauthsample
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -22,17 +24,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.sanariris.oidcauthsample.domain.model.OidcConfig
+import com.sanariris.oidcauthsample.oidc.AppAuthHelper
 import com.sanariris.oidcauthsample.platform.currentTimeSeconds
 import com.sanariris.oidcauthsample.presentation.ActionState
 import com.sanariris.oidcauthsample.presentation.AuthState
 import com.sanariris.oidcauthsample.presentation.OidcViewModel
 import com.sanariris.oidcauthsample.util.toRemainingLabel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import net.openid.appauth.AuthorizationException
+import net.openid.appauth.AuthorizationResponse
 
 // Auth0 テナントの値に合わせて書き換えてください
 // issuer  : https://<your-tenant>.auth0.com
@@ -46,15 +53,48 @@ private val oidcConfig = OidcConfig(
 )
 
 @Composable
-fun App(viewModel: OidcViewModel) {
+fun App(viewModel: OidcViewModel, appAuthHelper: AppAuthHelper) {
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             val authState = viewModel.state.collectAsState().value
             val actionState = viewModel.actionState.collectAsState().value
+            val scope = rememberCoroutineScope()
+
+            val authLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                val data = result.data
+                val response = data?.let { AuthorizationResponse.fromIntent(it) }
+                val exception = data?.let { AuthorizationException.fromIntent(it) }
+
+                if (response != null) {
+                    scope.launch {
+                        try {
+                            val tokens = appAuthHelper.exchangeCode(response)
+                            viewModel.handleAuthSuccess(tokens)
+                        } catch (e: Exception) {
+                            viewModel.handleAuthError(e.message ?: "Token exchange failed")
+                        }
+                    }
+                } else {
+                    viewModel.handleAuthError(exception?.message ?: "Authentication cancelled")
+                }
+            }
+
             OidcScreen(
                 authState = authState,
                 actionState = actionState,
-                onLoginClick = { viewModel.startLogin(oidcConfig) },
+                onLoginClick = {
+                    scope.launch {
+                        viewModel.notifyLoginStarted(oidcConfig)
+                        try {
+                            val intent = appAuthHelper.buildAuthIntent(oidcConfig)
+                            authLauncher.launch(intent)
+                        } catch (e: Exception) {
+                            viewModel.handleAuthError(e.message ?: "Failed to start login")
+                        }
+                    }
+                },
                 onLogoutClick = { viewModel.logout() },
                 onProtectedActionClick = { viewModel.executeProtectedAction() },
                 onDismissActionResult = { viewModel.resetActionState() },

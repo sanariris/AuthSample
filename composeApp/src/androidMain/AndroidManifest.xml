@@ -22,17 +22,14 @@
             </intent-filter>
         </activity>
 
-        <!-- Receives the OAuth redirect URI after authentication in Custom Tabs -->
+        <!-- AppAuth redirect receiver: captures the OAuth callback and returns result to MainActivity -->
         <activity
-            android:name=".oidc.OidcCallbackActivity"
-            android:exported="true"
-            android:launchMode="singleTop"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:name="net.openid.appauth.RedirectUriReceiverActivity"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <!-- Matches redirect_uri: com.sanariris.oidcauthsample://callback -->
                 <data
                     android:scheme="com.sanariris.oidcauthsample"
                     android:host="callback" />

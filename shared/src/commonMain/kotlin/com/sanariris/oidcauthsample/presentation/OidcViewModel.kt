@@ -2,9 +2,8 @@ package com.sanariris.oidcauthsample.presentation
 
 import com.sanariris.oidcauthsample.domain.model.OidcConfig
 import com.sanariris.oidcauthsample.domain.model.OidcDiscoveryDocument
+import com.sanariris.oidcauthsample.domain.model.OidcTokens
 import com.sanariris.oidcauthsample.domain.repository.OidcRepository
-import com.sanariris.oidcauthsample.domain.usecase.BuildAuthUrlUseCase
-import com.sanariris.oidcauthsample.domain.usecase.ExchangeCodeUseCase
 import com.sanariris.oidcauthsample.domain.usecase.ExecuteWithTokenUseCase
 import com.sanariris.oidcauthsample.domain.usecase.RefreshTokenUseCase
 import kotlinx.coroutines.CoroutineScope
@@ -18,12 +17,9 @@ import kotlinx.coroutines.launch
 
 class OidcViewModel(
     private val repository: OidcRepository,
-    private val browserLauncher: BrowserLauncher,
 ) {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
-    private val buildAuthUrl = BuildAuthUrlUseCase(repository)
-    private val exchangeCode = ExchangeCodeUseCase(repository)
     private val refreshToken = RefreshTokenUseCase(repository)
     private val executeWithToken = ExecuteWithTokenUseCase(repository, refreshToken)
 
@@ -38,27 +34,24 @@ class OidcViewModel(
     private var currentConfig: OidcConfig? = null
     private var currentDiscovery: OidcDiscoveryDocument? = null
 
-    fun startLogin(config: OidcConfig) {
+    /** Called by the Android AppAuth flow before launching the auth intent. */
+    fun notifyLoginStarted(config: OidcConfig) {
         currentConfig = config
+        _state.value = AuthState.Loading
+    }
+
+    /** Called by the Android AppAuth flow when tokens are obtained after code exchange. */
+    fun handleAuthSuccess(tokens: OidcTokens) {
         scope.launch {
-            _state.value = AuthState.Loading
-            runCatching {
-                val (url, pkceParams, discovery) = buildAuthUrl(config)
-                currentDiscovery = discovery
-
-                val authCode = browserLauncher.launch(url, config.redirectUri)
-
-                exchangeCode(
-                    tokenEndpoint = discovery.tokenEndpoint,
-                    authCode = authCode,
-                    config = config,
-                    pkceParams = pkceParams,
-                )
-            }.fold(
-                onSuccess = { tokens -> _state.value = AuthState.Success(tokens) },
-                onFailure = { e -> _state.value = AuthState.Error(e.message ?: "Unknown error") },
-            )
+            repository.saveTokens(tokens)
+            val saved = repository.loadTokens() ?: tokens
+            _state.value = AuthState.Success(saved)
         }
+    }
+
+    /** Called by the Android AppAuth flow when authentication fails or is cancelled. */
+    fun handleAuthError(message: String) {
+        _state.value = AuthState.Error(message)
     }
 
     /**
