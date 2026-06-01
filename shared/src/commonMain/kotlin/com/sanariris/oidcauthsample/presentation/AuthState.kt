@@ -1,10 +1,10 @@
 package com.sanariris.oidcauthsample.presentation
 
-import com.sanariris.oidcauthsample.domain.model.OidcTokens
+import dev.lokksmith.client.Client
 
 sealed class AuthState {
     object Idle : AuthState()
     object Loading : AuthState()
-    data class Success(val tokens: OidcTokens) : AuthState()
+    data class Success(val tokens: Client.Tokens) : AuthState()
     data class Error(val message: String) : AuthState()
 }

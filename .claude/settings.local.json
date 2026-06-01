@@ -5,7 +5,24 @@
       "Bash(./gradlew :shared:compileDebugKotlinAndroid --no-daemon)",
       "Bash(./gradlew :shared:compileKotlinIosSimulatorArm64 --no-daemon)",
       "Bash(./gradlew :composeApp:compileDebugKotlinAndroid --no-daemon)",
-      "Bash(./gradlew :shared:compileDebugKotlinAndroid :composeApp:compileDebugKotlinAndroid --no-daemon)"
+      "Bash(./gradlew :shared:compileDebugKotlinAndroid :composeApp:compileDebugKotlinAndroid --no-daemon)",
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:lokksmith.dev)",
+      "WebFetch(domain:libraries.io)",
+      "WebFetch(domain:mvnrepository.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Read(//c/tmp/**)",
+      "Bash(gh api *)",
+      "Bash(xargs grep *)",
+      "Bash(cp \"C:/Users/sanar/.gradle/caches/modules-2/files-2.1/dev.lokksmith/lokksmith-core/0.13.0/f47b8405c9f6ca3cadabd69a06b5eae8c3d332b9/lokksmith-core-0.13.0-sources.jar\" /tmp/lokksmith-core-sources.jar)",
+      "Bash(mkdir -p lokksmith_extracted)",
+      "Bash(unzip -o /tmp/lokksmith-core-sources.jar -d /tmp/lokksmith_extracted)",
+      "Bash(cp \"C:/Users/sanar/.gradle/caches/modules-2/files-2.1/dev.lokksmith/lokksmith-core-android/0.13.0/590460dce4cde678f9acb45969417a4a686bc394/lokksmith-core-android-sources.jar\" /tmp/lokksmith-android-sources.jar)",
+      "Bash(mkdir -p /tmp/lokksmith_android)",
+      "Bash(unzip -o /tmp/lokksmith-android-sources.jar -d /tmp/lokksmith_android)",
+      "Bash(mkdir -p /tmp/lokksmith_compose)",
+      "Bash(unzip -o \"C:/Users/sanar/.gradle/caches/modules-2/files-2.1/dev.lokksmith/lokksmith-compose-android/0.13.0/5b39a5d1cfd573a1660eb42816e5ca8f01168a6c/lokksmith-compose-android-sources.jar\" -d /tmp/lokksmith_compose)"
     ]
   }
 }

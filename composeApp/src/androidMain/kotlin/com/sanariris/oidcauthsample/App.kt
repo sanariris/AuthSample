@@ -1,7 +1,5 @@
 package com.sanariris.oidcauthsample
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -24,77 +22,53 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.sanariris.oidcauthsample.domain.model.OidcConfig
-import com.sanariris.oidcauthsample.oidc.AppAuthHelper
-import com.sanariris.oidcauthsample.platform.currentTimeSeconds
 import com.sanariris.oidcauthsample.presentation.ActionState
 import com.sanariris.oidcauthsample.presentation.AuthState
 import com.sanariris.oidcauthsample.presentation.OidcViewModel
 import com.sanariris.oidcauthsample.util.toRemainingLabel
+import dev.lokksmith.compose.AuthFlowLauncher.PlatformOptions
+import dev.lokksmith.compose.rememberAuthFlowLauncher
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import net.openid.appauth.AuthorizationException
-import net.openid.appauth.AuthorizationResponse
 
-// Auth0 テナントの値に合わせて書き換えてください
-// issuer  : https://<your-tenant>.auth0.com
-// clientId: Auth0 ダッシュボード → Applications → Client ID
-// audience: Auth0 ダッシュボード → APIs → API Audience（不要なら削除）
-private val oidcConfig = OidcConfig(
-    issuer = "https://dev-pjzwncm32ptyr71t.us.auth0.com",
-    clientId = "sFH2FYFBUiBhm9BPnfzrf7WXijcadTOp",
-    redirectUri = "com.sanariris.oidcauthsample://callback",
-    audience = "https://dev-pjzwncm32ptyr71t.us.auth0.com/api/v2/",
-)
+// Auth0 設定
+internal const val ISSUER = "https://dev-pjzwncm32ptyr71t.us.auth0.com"
+internal const val CLIENT_ID = "sFH2FYFBUiBhm9BPnfzrf7WXijcadTOp"
+internal const val REDIRECT_URI = "com.sanariris.oidcauthsample://callback"
+internal const val AUDIENCE = "https://dev-pjzwncm32ptyr71t.us.auth0.com/api/v2/"
 
 @Composable
-fun App(viewModel: OidcViewModel, appAuthHelper: AppAuthHelper) {
+fun App(viewModel: OidcViewModel) {
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             val authState = viewModel.state.collectAsState().value
             val actionState = viewModel.actionState.collectAsState().value
-            val scope = rememberCoroutineScope()
+            val initiation = viewModel.initiation.collectAsState().value
 
-            val authLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.StartActivityForResult()
-            ) { result ->
-                val data = result.data
-                val response = data?.let { AuthorizationResponse.fromIntent(it) }
-                val exception = data?.let { AuthorizationException.fromIntent(it) }
+            val authFlowLauncher = rememberAuthFlowLauncher()
 
-                if (response != null) {
-                    scope.launch {
-                        try {
-                            val tokens = appAuthHelper.exchangeCode(response)
-                            viewModel.handleAuthSuccess(tokens)
-                        } catch (e: Exception) {
-                            viewModel.handleAuthError(e.message ?: "Token exchange failed")
-                        }
-                    }
-                } else {
-                    viewModel.handleAuthError(exception?.message ?: "Authentication cancelled")
+            // initiation が更新されたらブラウザを開き、即座にクリアする
+            LaunchedEffect(initiation) {
+                initiation?.let {
+                    authFlowLauncher.launch(
+                        initiation = it,
+                        options = PlatformOptions(
+                            android = PlatformOptions.Android(
+                                method = PlatformOptions.Android.Method.AuthTab()
+                            )
+                        )
+                    )
+                    viewModel.confirmInitiationLaunched()
                 }
             }
 
             OidcScreen(
                 authState = authState,
                 actionState = actionState,
-                onLoginClick = {
-                    scope.launch {
-                        viewModel.notifyLoginStarted(oidcConfig)
-                        try {
-                            val intent = appAuthHelper.buildAuthIntent(oidcConfig)
-                            authLauncher.launch(intent)
-                        } catch (e: Exception) {
-                            viewModel.handleAuthError(e.message ?: "Failed to start login")
-                        }
-                    }
-                },
+                onLoginClick = { viewModel.startLogin() },
                 onLogoutClick = { viewModel.logout() },
                 onProtectedActionClick = { viewModel.executeProtectedAction() },
                 onDismissActionResult = { viewModel.resetActionState() },
@@ -144,12 +118,10 @@ private fun OidcScreen(
                 )
                 Spacer(Modifier.height(12.dp))
 
-                // --- トークン有効期限カウントダウン ---
-                TokenExpiryCard(expiresAt = authState.tokens.expiresAt)
+                TokenExpiryCard(expiresAt = authState.tokens.accessToken.expiresAt)
 
                 Spacer(Modifier.height(20.dp))
 
-                // --- 保護されたアクション ---
                 Button(
                     onClick = onProtectedActionClick,
                     enabled = actionState !is ActionState.Running,
@@ -166,7 +138,6 @@ private fun OidcScreen(
                     }
                 }
 
-                // アクション結果の表示
                 when (actionState) {
                     is ActionState.Success -> {
                         Spacer(Modifier.height(12.dp))
@@ -222,17 +193,15 @@ private fun OidcScreen(
     }
 }
 
-/** アクセストークンの有効期限を毎秒更新して表示するカード。 */
 @Composable
 private fun TokenExpiryCard(expiresAt: Long?) {
     var remainingSeconds by remember(expiresAt) {
-        mutableLongStateOf((expiresAt ?: 0L) - currentTimeSeconds())
+        mutableLongStateOf((expiresAt ?: 0L) - System.currentTimeMillis() / 1000L)
     }
 
-    // 毎秒カウントダウンを更新する
     LaunchedEffect(expiresAt) {
         while (true) {
-            remainingSeconds = (expiresAt ?: 0L) - currentTimeSeconds()
+            remainingSeconds = (expiresAt ?: 0L) - System.currentTimeMillis() / 1000L
             delay(1000L)
         }
     }

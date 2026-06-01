@@ -1,100 +1,151 @@
 package com.sanariris.oidcauthsample.presentation
 
-import com.sanariris.oidcauthsample.domain.model.OidcConfig
-import com.sanariris.oidcauthsample.domain.model.OidcDiscoveryDocument
-import com.sanariris.oidcauthsample.domain.model.OidcTokens
-import com.sanariris.oidcauthsample.domain.repository.OidcRepository
-import com.sanariris.oidcauthsample.domain.usecase.ExecuteWithTokenUseCase
-import com.sanariris.oidcauthsample.domain.usecase.RefreshTokenUseCase
+import com.sanariris.oidcauthsample.platform.createHttpClient
+import dev.lokksmith.SingletonLokksmithProvider.lokksmith
+import dev.lokksmith.client.Client
+import dev.lokksmith.client.request.flow.AuthFlow.Initiation
+import dev.lokksmith.client.request.flow.AuthFlowResultProvider.Result
+import dev.lokksmith.client.request.flow.authFlowResult
+import dev.lokksmith.client.request.flow.authorizationCode.AuthorizationCodeFlow
+import dev.lokksmith.client.request.flow.confirmAuthFlowResultConsumed
+import dev.lokksmith.client.request.parameter.Scope
+import dev.lokksmith.discoveryUrl
+import dev.lokksmith.id
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class OidcViewModel(
-    private val repository: OidcRepository,
+    private val clientId: String,
+    private val discoveryUrl: String,
+    private val redirectUri: String,
+    private val additionalParameters: Map<String, String> = emptyMap(),
+    private val userInfoEndpoint: String,
 ) {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val httpClient = createHttpClient()
 
-    private val refreshToken = RefreshTokenUseCase(repository)
-    private val executeWithToken = ExecuteWithTokenUseCase(repository, refreshToken)
-
-    private val _state = MutableStateFlow<AuthState>(AuthState.Idle)
-    val state: StateFlow<AuthState> = _state.asStateFlow()
-
-    /** 保護されたアクションの実行結果。 */
+    private val client = MutableStateFlow<Client?>(null)
+    private val _initiation = MutableStateFlow<Initiation?>(null)
+    private val _isLoading = MutableStateFlow(false)
+    private val _error = MutableStateFlow<String?>(null)
     private val _actionState = MutableStateFlow<ActionState>(ActionState.Idle)
+
+    val initiation: StateFlow<Initiation?> = _initiation.asStateFlow()
     val actionState: StateFlow<ActionState> = _actionState.asStateFlow()
 
-    /** ログイン時の設定・Discovery を保持（リフレッシュ時に再利用）。 */
-    private var currentConfig: OidcConfig? = null
-    private var currentDiscovery: OidcDiscoveryDocument? = null
+    val state: StateFlow<AuthState> = combine(
+        _isLoading,
+        _error,
+        client.flatMapLatest { it?.tokens ?: flowOf(null) },
+    ) { isLoading, error, tokens ->
+        when {
+            error != null -> AuthState.Error(error)
+            isLoading -> AuthState.Loading
+            tokens != null -> AuthState.Success(tokens)
+            else -> AuthState.Idle
+        }
+    }.stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = AuthState.Idle,
+    )
 
-    /** Called by the Android AppAuth flow before launching the auth intent. */
-    fun notifyLoginStarted(config: OidcConfig) {
-        currentConfig = config
-        _state.value = AuthState.Loading
-    }
-
-    /** Called by the Android AppAuth flow when tokens are obtained after code exchange. */
-    fun handleAuthSuccess(tokens: OidcTokens) {
+    init {
+        // authFlowResult を監視してローディング/エラー状態を更新する
         scope.launch {
-            repository.saveTokens(tokens)
-            val saved = repository.loadTokens() ?: tokens
-            _state.value = AuthState.Success(saved)
+            client
+                .flatMapLatest { it?.authFlowResult ?: flowOf(null) }
+                .filterNotNull()
+                .collect { result ->
+                    when (result) {
+                        is Result.Processing -> _isLoading.value = true
+                        is Result.Cancelled -> {
+                            _isLoading.value = false
+                            _error.value = "Authentication cancelled"
+                        }
+                        is Result.Error -> {
+                            _isLoading.value = false
+                            _error.value = result.message
+                        }
+                        is Result.Success -> _isLoading.value = false
+                        Result.Undefined -> Unit
+                    }
+                    client.value?.confirmAuthFlowResultConsumed()
+                }
         }
     }
 
-    /** Called by the Android AppAuth flow when authentication fails or is cancelled. */
-    fun handleAuthError(message: String) {
-        _state.value = AuthState.Error(message)
+    /** アプリ起動時に一度呼ぶ。永続化されたトークンがあれば自動復元される。 */
+    fun initialize() {
+        scope.launch {
+            val c = lokksmith.getOrCreate(
+                key = clientId,
+            ) {
+                id = clientId
+                discoveryUrl = this@OidcViewModel.discoveryUrl
+            }
+            client.value = c
+        }
     }
 
-    /**
-     * 保護されたアクションを実行する。
-     * - トークンが有効なら即実行
-     * - 期限切れならリフレッシュ後にリトライ
-     * - リフレッシュ成功後は AuthState を新しいトークンで更新する
-     */
+    fun startLogin() {
+        val c = client.value ?: return
+        val flow = c.authorizationCodeFlow(
+            AuthorizationCodeFlow.Request(
+                redirectUri = redirectUri,
+                scope = setOf(Scope.Email, Scope.Profile),
+                additionalParameters = additionalParameters,
+            )
+        )
+        scope.launch {
+            _isLoading.value = true
+            _error.value = null
+            val initiation = flow.prepare()
+            _initiation.value = initiation      // Android Compose が観測してブラウザを開く
+            launchBrowserFlow(initiation)        // iOS では ASWebAuthenticationSession を直接起動
+        }
+    }
+
+    /** Compose 側でブラウザを起動した後に呼ぶ。 */
+    fun confirmInitiationLaunched() {
+        _initiation.value = null
+    }
+
     fun executeProtectedAction() {
-        val config = currentConfig ?: run {
-            _actionState.value = ActionState.Error("設定が見つかりません。再ログインしてください。")
+        val c = client.value ?: run {
+            _actionState.value = ActionState.Error("未ログインです。再ログインしてください。")
             return
         }
         scope.launch {
             _actionState.value = ActionState.Running
-
-            // Discovery は未キャッシュの場合（プロセス再起動後など）に再取得する
-            val discovery = runCatching { repository.discover(config.issuer) }.getOrNull()
-                ?: run {
-                    _actionState.value = ActionState.Error("サーバー情報の取得に失敗しました。")
-                    return@launch
-                }
-            currentDiscovery = discovery
-
             runCatching {
-                executeWithToken(
-                    config = config,
-                    tokenEndpoint = discovery.tokenEndpoint,
-                ) { accessToken ->
-                    // userinfo エンドポイントへの実際の HTTP リクエスト。
-                    // 401 が返ると HttpCallValidator が UnauthorizedException を投げ、
-                    // ExecuteWithTokenUseCase がリフレッシュ→リトライを行う。
-                    repository.getUserInfo(discovery.userinfoEndpoint, accessToken)
+                var responseText = ""
+                c.runWithTokens { tokens ->
+                    responseText = httpClient.get(userInfoEndpoint) {
+                        bearerAuth(tokens.accessToken.token)
+                    }.bodyAsText()
                 }
+                responseText
             }.fold(
-                onSuccess = { result ->
-                    // リフレッシュが発生した場合も含め、最新トークンで画面を更新する
-                    repository.loadTokens()?.let { _state.value = AuthState.Success(it) }
-                    _actionState.value = ActionState.Success(result)
-                },
-                onFailure = { e ->
-                    _actionState.value = ActionState.Error(e.message ?: "Unknown error")
-                },
+                onSuccess = { result -> _actionState.value = ActionState.Success(result) },
+                onFailure = { e -> _actionState.value = ActionState.Error(e.message ?: "Unknown error") },
             )
         }
     }
@@ -103,17 +154,22 @@ class OidcViewModel(
         _actionState.value = ActionState.Idle
     }
 
+    fun clearError() {
+        _error.value = null
+    }
+
     fun logout() {
         scope.launch {
-            repository.clearTokens()
-            currentConfig = null
-            currentDiscovery = null
-            _state.value = AuthState.Idle
+            client.value?.resetTokens()
             _actionState.value = ActionState.Idle
+            _error.value = null
         }
     }
 
-    fun dispose() = scope.cancel()
+    fun dispose() {
+        httpClient.close()
+        scope.cancel()
+    }
 }
 
 sealed class ActionState {
